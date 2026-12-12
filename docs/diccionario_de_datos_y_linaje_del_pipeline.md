@@ -1,6 +1,6 @@
 # Diccionario de Datos y Linaje del Pipeline
 
-Este documento describe las fuentes originales (`data/raw/`), el flujo de transformación, el esquema de las tablas intermedias (`data/interm/`) y el desglose completo de las **74 variables** de la tabla maestra analítica (`data/processed/maestra_municipal.parquet`) del proyecto **Inclusión Financiera en México**.
+Este documento describe las fuentes originales (`data/raw/`), el flujo de transformación, el esquema de las tablas intermedias (`data/interm/`) y el desglose completo de las **76 variables** de la tabla maestra analítica (`data/processed/maestra_municipal.parquet`) del proyecto **Inclusión Financiera en México**.
 
 ---
 
@@ -30,6 +30,8 @@ data/raw/
  └── marco_geoestadistico/ (vectorial) ────────► polig_mun.py ───────► data/interm/municipios_mx.geojson
 
 data/interm/ (ITER + DENUE + CNBV + ENIF) ─────► build_master_mun.py ► data/processed/maestra_municipal.parquet
+
+Orquestación y validación integral: `src/run_pipeline.py` (`--skip-denue`, `--extract-banxico`, `--geo-zip`, `--validate-only`)
 ```
 
 ---
@@ -59,7 +61,7 @@ data/interm/ (ITER + DENUE + CNBV + ENIF) ─────► build_master_mun.py
 | `region_cnbv` | `REGION` (`1`–`6`) | Diseño muestral | Región geográfica homologada con la clasificación oficial CNBV. |
 | `tloc_enif` | `TLOC` (`1`–`4`) | Diseño muestral | Tamaño de localidad (`1`: $\ge 100\text{k}$, `2`: $15\text{k}\text{–}99\text{k}$, `3`: $2.5\text{k}\text{–}14.9\text{k}$, `4`: $< 2.5\text{k}$ hab). |
 | `enif_muestra_n` | Conteo muestral | — | Número de personas encuestadas en el estrato (antes de ponderar). |
-| `enif_pct_cuenta_formal` | `tiene_cuenta_formal` | `P5_2_1` | Porcentaje ponderado de adultos con al menos una cuenta o tarjeta en institución financiera formal. |
+| `enif_pct_cuenta_formal` | `tiene_cuenta_formal` | `P5_1_1`..`P5_1_6` (`== 1`) | Porcentaje ponderado de adultos con al menos una cuenta o tarjeta en institución financiera formal. |
 | `enif_pct_debito` | `tiene_tarjeta_debito` | `P7_2_1 == 1` | Porcentaje ponderado de adultos que poseen tarjeta de débito. |
 | `enif_pct_credito` | `tiene_tarjeta_credito` | `P7_2_2 == 1` | Porcentaje ponderado de adultos que poseen tarjeta de crédito. |
 | `enif_pct_efectivo_menor500` | `pref_efectivo_menor500` | `P7_1_1 == 3` | Porcentaje ponderado que prefiere pagar en **efectivo** en compras de $\$500$ MXN o menos. |
@@ -69,7 +71,7 @@ data/interm/ (ITER + DENUE + CNBV + ENIF) ─────► build_master_mun.py
 
 ### 3.5 `banxico_trimestral.parquet`
 * **Script:** `src/transform/clean_banxico.py` | **Granularidad:** Serie trimestral nacional (`QS`, `Q1 2020 – Q4 2026`).
-* **Variables principales:** `fecha`, `periodo_cnbv`, `inpc_general` (`SP1`), `tiie_28d` (`SF60648`), `cetes_28d` (`SF60633`), `spei_total_ops`, `spei_total_monto`, rangos SPEI (`0_50`, `50_100`, `100_200`, `200_400`, `400_1000`), `spei_bajo_monto_ops`, `spei_share_bajo_monto`, `tpv_total_ops`, `tpv_total_importe_mdp`, `tpv_debito_ops`/`importe_mdp`, `tpv_credito_ops`/`importe_mdp`.
+* **Variables principales:** `fecha`, `periodo_cnbv`, `inpc_general` (`SP1`), `tiie_28d` (`SF60648`), `cetes_28d` (`SF60633`), `spei_total_ops`, `spei_total_monto`, rangos SPEI (`0_50`, `50_100`, `100_200`, `200_400`, `400_1000`), `spei_bajo_monto_ops`, `spei_share_bajo_monto`, `tpv_total_ops`, `tpv_total_importe_mdp`, `tpv_debito_ops`/`importe_mdp`, `tpv_credito_ops`/`importe_mdp`, `trimestre_completo` (`1` si hay 3 meses de SPEI y dato de TPV; `0` en trimestres parciales o sin publicación de TPV).
 
 ### 3.6 `municipios_mx.geojson`
 * **Script:** `src/transform/polig_mun.py` | **Sistema de Coordenadas:** WGS84 (`urn:ogc:def:crs:OGC:1.3:CRS84` / `EPSG:4326`).
@@ -79,13 +81,14 @@ data/interm/ (ITER + DENUE + CNBV + ENIF) ─────► build_master_mun.py
 
 ## 4. Tabla Maestra (`data/processed/maestra_municipal.parquet`)
 
-* **Script:** `src/transform/build_master_mun.py`
-* **Dimensiones:** `2,469` municipios $\times$ `74` variables.
+* **Scripts:** `src/transform/build_master_mun.py` (orquestado y validado desde `src/run_pipeline.py`)
+* **Dimensiones:** `2,469` municipios $\times$ `76` variables.
 * **Reglas de integración:**
-  1. `LEFT JOIN` desde `iter_municipal.parquet` hacia `denue_municipal.parquet` y `cnbv_municipal.parquet` mediante `CVEGEO`.
-  2. Conteo de valores reservados por secreto bancario (`cnbv_datos_reservados`) previo a la imputación con `0` en conteos comerciales y financieros faltantes.
+  1. `LEFT JOIN` desde `iter_municipal.parquet` hacia `denue_municipal.parquet` y `cnbv_municipal.parquet` mediante `CVEGEO`, con respaldo automático de `region_cnbv` por entidad (`CVEGEO[:2]`) y `"Rural"` para `tipo_poblacion_cnbv`.
+  2. Conteo de valores reservados por secreto bancario (`cnbv_datos_reservados`) previo a la imputación con `0` en conteos comerciales y financieros faltantes (preservando `NaN` en totales derivados cuando todos los componentes son reservados mediante `min_count=1`).
   3. Estandarización por cada `10,000` adultos (`P_18YMAS / 10,000`) y cálculo de ratios estructurales.
   4. Cruce contextual con `enif_estrato.parquet` mediante `(region_cnbv, tloc_enif)`.
+  5. Segmentación del target en `regimen_uso_efectivo` y `dependencia_efectivo_con_infra` para distinguir exclusión física total (`atm == 0` y `tpv == 0`) de alta dependencia de efectivo con infraestructura presente.
 
 ### 4.1 Fórmulas Matemáticas de Variables Derivadas (*Feature Engineering*)
 
@@ -105,7 +108,7 @@ data/interm/ (ITER + DENUE + CNBV + ENIF) ─────► build_master_mun.py
 
 ---
 
-### 4.2 Desglose Completo de las 74 Variables de `maestra_municipal.parquet`
+### 4.2 Desglose Completo de las 76 Variables de `maestra_municipal.parquet`
 
 #### Bloque A: Identificación y Demografía — ITER (`12` variables)
 
@@ -141,7 +144,7 @@ data/interm/ (ITER + DENUE + CNBV + ENIF) ─────► build_master_mun.py
 | :---: | :--- | :--- | :--- | :--- |
 | 19 | `region_cnbv` | `string` | CNBV | Región geográfica oficial CNBV (`Noroeste`, `Noreste`, `Occidente y Bajío`, `Ciudad de México`, `Centro Sur y Oriente`, `Sur`). |
 | 20 | `tipo_poblacion_cnbv` | `string` | CNBV | Tipología urbana/rural oficial (`Metrópoli`, `Semi-metrópoli`, `Urbano`, `En transición`, `Semi-urbano`, `Rural`). |
-| 21 | `indice_rezago_social` | `float64` | CNBV | Índice de rezago social municipal (CONEVAL) incluido en el corte CNBV. |
+| 21 | `indice_rezago_social` | `string` | CNBV | Grado de rezago social municipal (CONEVAL: `Muy bajo`, `Bajo`, `Medio`, `Alto`, `Muy alto`, `No disponible`, `No identificado`) incluido en el corte CNBV. |
 | 22 | `corresponsales` | `float64` | CNBV | Número de corresponsales bancarios únicos activos en el municipio. |
 | 23 | `sucursales` | `float64` | CNBV | Número total de sucursales físicas (todos los sectores financieros). |
 | 24 | `atm` | `float64` | CNBV | Número total de cajeros automáticos (ATM) instalados. |
@@ -188,7 +191,7 @@ data/interm/ (ITER + DENUE + CNBV + ENIF) ─────► build_master_mun.py
 | 60 | `creditos_total_10k` | `float64` | Derivada (CNBV/ITER) | Contratos de crédito vigentes por cada 10,000 adultos. |
 | 61 | `tarjetas_credito_total_10k` | `float64` | Derivada (CNBV/ITER) | Tarjetas de crédito totales por cada 10,000 adultos. |
 
-#### Bloque E: Ratios Estructurales, Contexto Conductual ENIF y Target (`13` variables)
+#### Bloque E: Ratios Estructurales, Contexto Conductual ENIF y Targets (`15` variables)
 
 | # | Nombre de Variable | Tipo | Fuente | Descripción |
 | :---: | :--- | :--- | :--- | :--- |
@@ -204,4 +207,6 @@ data/interm/ (ITER + DENUE + CNBV + ENIF) ─────► build_master_mun.py
 | 71 | `enif_pct_efectivo_mayor500` | `float64` | ENIF 2024 | Porcentaje ponderado de adultos que prefieren pagar en efectivo compras $> \text{\$500}$ MXN en el estrato. |
 | 72 | `enif_pct_usa_atm` | `float64` | ENIF 2024 | Porcentaje ponderado de adultos que utilizan cajeros automáticos en el estrato. |
 | 73 | `enif_pct_usa_corresponsal` | `float64` | ENIF 2024 | Porcentaje ponderado de adultos que utilizan corresponsales bancarios en el estrato. |
-| 74 | `alta_dependencia_efectivo` | `int64` | Target ML | Variable objetivo binaria (`1` si `ratio_tx_tpv_atm <= 0.0034` [Q25], `0` en otro caso). |
+| 74 | `alta_dependencia_efectivo` | `int64` | Target ML | Variable objetivo binaria general (`1` si `ratio_tx_tpv_atm <= 0.0034` [Q25], `0` en otro caso). |
+| 75 | `regimen_uso_efectivo` | `string` | Target ML | Segmentación en 3 regímenes: `0_Uso_digital_moderado_alto`, `1_Exclusion_fisica_total` (sin ATM ni TPV) y `2_Alta_dependencia_con_infraestructura`. |
+| 76 | `dependencia_efectivo_con_infra` | `float64` | Target ML | Variable objetivo binaria (`1.0`/`0.0`) restringida a municipios con infraestructura (`atm > 0` o `tpv > 0`); `NaN` cuando no existe oferta física. |

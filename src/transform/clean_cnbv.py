@@ -70,9 +70,9 @@ def build_cnbv_municipal(
     cols_infra_texto = {
         3: "region_cnbv",
         10: "tipo_poblacion_cnbv",
+        11: "indice_rezago_social",
     }
     cols_infra_num = {
-        11: "indice_rezago_social",
         12: "corresponsales",
         13: "sucursales",
         14: "atm",
@@ -94,9 +94,7 @@ def build_cnbv_municipal(
         23: "cuentas_captacion_total",
     }
     df_capt = _leer_hoja_cnbv(xlsx_path, "BD Captación Mun", cols_captacion)
-    df_capt["tarjetas_debito_total"] = (
-        df_capt["tarjetas_debito_banca"].fillna(0) + df_capt["tarjetas_debito_eacp"].fillna(0)
-    )
+    df_capt["tarjetas_debito_total"] = df_capt[["tarjetas_debito_banca", "tarjetas_debito_eacp"]].sum(axis=1, min_count=1)
 
     # 3. BD Crédito Mun (Todos los sectores)
     cols_credito = {
@@ -105,9 +103,7 @@ def build_cnbv_municipal(
         23: "creditos_total",
     }
     df_cred = _leer_hoja_cnbv(xlsx_path, "BD Crédito Mun", cols_credito)
-    df_cred["tarjetas_credito_total"] = (
-        df_cred["tarjetas_credito_banca"].fillna(0) + df_cred["tarjetas_credito_eacp"].fillna(0)
-    )
+    df_cred["tarjetas_credito_total"] = df_cred[["tarjetas_credito_banca", "tarjetas_credito_eacp"]].sum(axis=1, min_count=1)
 
     # Unir las 3 dimensiones de la CNBV
     df_cnbv = df_infra.merge(df_capt, on="CVEGEO", how="outer").merge(

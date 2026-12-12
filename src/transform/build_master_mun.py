@@ -2,6 +2,20 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+ENTIDAD_A_REGION_CNBV = {
+    "02": "Noroeste", "03": "Noroeste", "08": "Noroeste",
+    "10": "Noroeste", "25": "Noroeste", "26": "Noroeste",
+    "05": "Noreste", "19": "Noreste", "24": "Noreste", "28": "Noreste",
+    "01": "Occidente y Bajío", "06": "Occidente y Bajío", "11": "Occidente y Bajío",
+    "14": "Occidente y Bajío", "16": "Occidente y Bajío", "18": "Occidente y Bajío",
+    "22": "Occidente y Bajío", "32": "Occidente y Bajío",
+    "09": "Ciudad de México",
+    "13": "Centro Sur y Oriente", "15": "Centro Sur y Oriente", "17": "Centro Sur y Oriente",
+    "21": "Centro Sur y Oriente", "29": "Centro Sur y Oriente", "30": "Centro Sur y Oriente",
+    "04": "Sur", "07": "Sur", "12": "Sur", "20": "Sur",
+    "23": "Sur", "27": "Sur", "31": "Sur",
+}
+
 TIPO_POB_A_TLOC = {
     "Metrópoli": 1,
     "Semi-metrópoli": 1,
@@ -35,6 +49,11 @@ def build_master_table(
         .merge(df_cnbv, on="CVEGEO", how="left")
     )
 
+    # Respaldo regional desde CVEGEO[:2] si algún municipio no vino en CNBV
+    region_fallback = df["CVEGEO"].str[:2].map(ENTIDAD_A_REGION_CNBV)
+    df["region_cnbv"] = df["region_cnbv"].fillna(region_fallback)
+    df["tipo_poblacion_cnbv"] = df["tipo_poblacion_cnbv"].fillna("Rural")
+
     # 2. Auditoría de secreto bancario e imputación de conteos faltantes
     cols_cnbv_excl = {"CVEGEO", "region_cnbv", "tipo_poblacion_cnbv", "indice_rezago_social"}
     cols_cnbv_conteo = [c for c in df_cnbv.columns if c not in cols_cnbv_excl]
@@ -64,16 +83,35 @@ def build_master_table(
         how="left",
     )
 
-    # 6. Variable objetivo binaria para Clasificación (Cuartil inferior de uso digital vs. ATM)
+    # 6. Targets de clasificación: general y condicionado a infraestructura existente
     umbral_q25 = df["ratio_tx_tpv_atm"].quantile(0.25)
     df["alta_dependencia_efectivo"] = (df["ratio_tx_tpv_atm"] <= umbral_q25).astype(int)
+
+    tiene_infra = (df["atm"] > 0) | (df["tpv"] > 0)
+    df["regimen_uso_efectivo"] = np.select(
+        [
+            df["alta_dependencia_efectivo"] == 0,
+            (df["alta_dependencia_efectivo"] == 1) & (~tiene_infra),
+            (df["alta_dependencia_efectivo"] == 1) & tiene_infra,
+        ],
+        [
+            "0_Uso_digital_moderado_alto",
+            "1_Exclusion_fisica_total",
+            "2_Alta_dependencia_con_infraestructura",
+        ],
+        default="0_Uso_digital_moderado_alto",
+    )
+    df["dependencia_efectivo_con_infra"] = np.where(
+        tiene_infra, df["alta_dependencia_efectivo"], np.nan
+    )
 
     out = Path(output_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     df.to_parquet(out, index=False)
 
     print(f"Tabla maestra generada: {df.shape[0]} municipios x {df.shape[1]} variables en {out}")
-    print(f"Umbral Q25 ratio_tx_tpv_atm: {umbral_q25:.4f} | Clase 1 (alta dependencia): {df['alta_dependencia_efectivo'].mean()*100:.1f}%")
+    print(f"Umbral Q25 ratio_tx_tpv_atm: {umbral_q25:.4f} | Clase 1 general: {df['alta_dependencia_efectivo'].mean()*100:.1f}%")
+    print("Desglose regimen_uso_efectivo:\n", df["regimen_uso_efectivo"].value_counts().to_string())
     return df
 
 

@@ -27,6 +27,7 @@ def build_enif_interm(
     df = pd.read_csv(raw_path, encoding="latin-1", low_memory=False)
 
     # 1. Base limpia a nivel individuo (13,502 adultos encuestados)
+    cols_p5_1 = [f"P5_1_{i}" for i in range(1, 7) if f"P5_1_{i}" in df.columns]
     indiv = pd.DataFrame(
         {
             "LLAVEMOD": df["LLAVEMOD"].astype(str),
@@ -38,7 +39,7 @@ def build_enif_interm(
             "NIV_ESCOLARIDAD": pd.to_numeric(df["NIV"], errors="coerce").astype("Int64"),
             "FAC_PER": pd.to_numeric(df["FAC_PER"], errors="coerce"),
             # Indicadores binarios de tenencia y uso (1 = Sí, 0 = No)
-            "tiene_cuenta_formal": df["P5_2_1"].notna().astype(int),
+            "tiene_cuenta_formal": (df[cols_p5_1] == 1).any(axis=1).astype(int),
             "tiene_tarjeta_debito": (pd.to_numeric(df["P7_2_1"], errors="coerce") == 1).astype(int),
             "tiene_tarjeta_credito": (pd.to_numeric(df["P7_2_2"], errors="coerce") == 1).astype(int),
             "pref_efectivo_menor500": (pd.to_numeric(df["P7_1_1"], errors="coerce") == 3).astype(int),
